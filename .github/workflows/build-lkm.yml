@@ -146,7 +146,12 @@ jobs:
           export PATH="$CLANG_BIN/bin:$PATH"
           make O=out ARCH=arm64 CC=clang LLVM=1 LLVM_IAS=1 \
                M="$GITHUB_WORKSPACE/hidhide" modules
-          cp out/hidhide.ko "$GITHUB_WORKSPACE/hidhide/hidhide-${{ matrix.kver }}.ko"
+          # O= 外部模块的产物位置随 kbuild 版本而异（out/ 或模块源码目录），按文件名查找
+          KO=$(find "$RUNNER_TEMP/kernel/common/out" "$GITHUB_WORKSPACE/hidhide" \
+                  -name 'hidhide.ko' 2>/dev/null | head -1)
+          [ -n "$KO" ] || { echo "::error::hidhide.ko not produced"; exit 1; }
+          echo "found: $KO"
+          cp "$KO" "$GITHUB_WORKSPACE/hidhide/hidhide-${{ matrix.kver }}.ko"
 
       # Android14+：把模块源码放进内核树根，用 kleaf kernel_module 规则构建，
       # 由 bazel 保证与刚构建好的 GKI 内核（同一 Module.symvers）一起出 .ko。
