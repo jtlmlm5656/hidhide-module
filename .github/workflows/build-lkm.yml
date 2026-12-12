@@ -65,9 +65,9 @@ jobs:
           - { kver: "5.15", branch: "common-android13-5.15" }
           - { kver: "6.1",  branch: "common-android14-6.1" }
           - { kver: "6.6",  branch: "common-android15-6.6" }
-          # 已知设备（Xiaomi 26048RP6AC, 6.12.69-android16-6-g586bfab1b9c5）：
-          # 固定 commit 保证 CRC 与该设备完全一致
-          - { kver: "6.12", branch: "common-android16-6.12", commit: "586bfab1b9c5" }
+          # KMI android16-6 冻结：分支 tip 的符号 CRC 与目标设备
+          # （Xiaomi 26048RP6AC, 6.12.69-android16-6-g586bfab1b9c5）一致
+          - { kver: "6.12", branch: "common-android16-6.12" }
     steps:
       - uses: actions/checkout@v4
         with:
@@ -83,7 +83,10 @@ jobs:
       - name: Install tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y repo bison flex libssl-dev bc libelf-dev zip
+          sudo apt-get install -y repo bison flex libssl-dev bc libelf-dev zip \
+                                  python-is-python3 lz4
+          # 部分内核构建脚本直接调用 `python`（非 python3），runner 上缺这个命令
+          command -v python >/dev/null 2>&1 || sudo ln -sf /usr/bin/python3 /usr/bin/python
 
       - name: Sync kernel tree (AOSP manifest)
         run: |
@@ -93,12 +96,8 @@ jobs:
                     -b "${{ matrix.branch }}" --depth=1
           repo sync -c -j"$(nproc)" --no-tags --fail-fast
 
-      - name: Checkout pinned kernel commit (if any)
-        if: ${{ matrix.commit != '' }}
-        run: |
-          cd "$RUNNER_TEMP/kernel/common"
-          git fetch origin "${{ matrix.commit }}" --depth=1
-          git checkout --detach FETCH_HEAD
+      # 不固定 commit：GKI 同 KMI 代内符号 CRC 冻结（android16-6 等），
+      # 分支 tip 的 CRC 与该代全部设备一致；内核 MODVERSIONS 下亦忽略 vermagic 版本前缀。
 
       - name: Build GKI kernel
         run: |
