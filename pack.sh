@@ -12,11 +12,8 @@ case "${1:-}" in
   *) echo "Usage: $0 [--multi]" >&2; exit 2 ;;
 esac
 
-KPM="$ROOT/kpm/hidhide.kpm"
 KO="$ROOT/hidhide.ko"
-HAS_KPM=0
 HAS_KO=0
-[ -f "$KPM" ] && HAS_KPM=1
 [ -f "$KO" ] && HAS_KO=1
 
 if [ "$MULTI" = "1" ]; then
@@ -24,8 +21,8 @@ if [ "$MULTI" = "1" ]; then
   HAS_KO=1
 fi
 
-if [ "$HAS_KPM" = "0" ] && [ "$HAS_KO" = "0" ]; then
-  echo "Nothing to pack: build kpm/hidhide.kpm or hidhide.ko first" >&2
+if [ "$HAS_KO" = "0" ]; then
+  echo "Nothing to pack: build hidhide.ko first (see .github/workflows/build-lkm.yml)" >&2
   exit 1
 fi
 
@@ -36,17 +33,16 @@ mkdir -p "$PKG" "$OUTDIR"
 
 cp "$ROOT/module.prop" "$ROOT/post-fs-data.sh" "$ROOT/service.sh" \
    "$ROOT/collect.sh" "$ROOT/load.sh" "$ROOT/customize.sh" "$PKG/"
-[ "$HAS_KPM" = "1" ] && cp "$KPM" "$PKG/hidhide.kpm"
 
 if [ "$MULTI" = "1" ]; then
   cp -R "$ROOT/ko" "$PKG/"
-elif [ "$HAS_KO" = "1" ]; then
+else
   cp "$KO" "$PKG/"
 fi
 
 cp -R "$ROOT/webroot" "$PKG/"
 chmod 644 "$PKG/module.prop"
-find "$PKG" \( -name '*.ko' -o -name '*.kpm' \) -exec chmod 644 {} +
+find "$PKG" -name '*.ko' -exec chmod 644 {} +
 chmod 755 "$PKG/post-fs-data.sh" "$PKG/service.sh" "$PKG/collect.sh" \
           "$PKG/load.sh" "$PKG/customize.sh"
 

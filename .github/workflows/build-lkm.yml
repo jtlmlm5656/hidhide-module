@@ -1,0 +1,109 @@
+name: Build LKM (GKI)
+
+# 云端构建 hidhide.ko —— 针对目标设备的 GKI 内核精确编译。
+# 目标设备: Xiaomi 26048RP6AC, Android 16 GKI
+#   uname -r = 6.12.69-android16-6-g586bfab1b9c5-abogki536749445-4k
+#
+# 流程：
+#   1. repo 同步 AOSP kernel manifest (common-android16-6.12)
+#   2. 内核源码 checkout 到设备完全相同的 commit (g586bfab1b9c5)
+#   3. 官方 build.sh 全量编译 -> dist/ (Module.symvers, CONFIG_MODVERSIONS CRC)
+#   4. 将 KERNELRELEASE 精确对齐设备 uname -r (vermagic 对齐)
+#   5. 外部模块方式编译 hidhide.ko
+#
+# 用法：push 到 main / Actions 页手动 Run，产物在运行页 Artifacts 下载。
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  KVER: "6.12.69"
+  KVER_SUFFIX: "-android16-6-g586bfab1b9c5-abogki536749445-4k"
+  KCOMMIT: "586bfab1b9c5"
+  KBRANCH: "common-android16-6.12"
+
+jobs:
+  build-lkm:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: hidhide
+
+      # runner 默认磁盘紧张，先释放（repo + 内核 out 需要 ~10GB）
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+                      /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          sudo docker image prune -af 2>/dev/null || true
+          df -h /
+
+      - name: Install tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y repo bison flex libssl-dev bc libelf-dev zip
+
+      - name: Sync kernel tree (AOSP manifest)
+        run: |
+          mkdir -p "$RUNNER_TEMP/kernel"
+          cd "$RUNNER_TEMP/kernel"
+          repo init -u https://android.googlesource.com/kernel/manifest \
+                    -b "$KBRANCH" --depth=1
+          repo sync -c -j"$(nproc)" --no-tags --fail-fast
+
+      - name: Checkout device kernel commit
+        run: |
+          cd "$RUNNER_TEMP/kernel/common"
+          git fetch origin "$KCOMMIT" --depth=1
+          git checkout --detach FETCH_HEAD
+
+      # 全量编译：产出与设备内核同源 CRC 的 Module.symvers 与完整 prepare 状态
+      - name: Build GKI kernel
+        run: |
+          cd "$RUNNER_TEMP/kernel"
+          BUILD_CONFIG=common/build.config.gki.aarch64 build/build.sh
+          ls -l common/out/Module.symvers
+          cat common/out/include/config/kernel.release
+
+      # vermagic 对齐：把内核 release 覆写为设备 uname -r，
+      # 使 hidhide.ko 的 vermagic 与设备完全一致（CRC 已由 Module.symvers 保证）
+      - name: Align KERNELRELEASE to device
+        run: |
+          cd "$RUNNER_TEMP/kernel/common"
+          echo "${KVER}${KVER_SUFFIX}" > out/include/config/kernel.release
+
+      - name: Build hidhide.ko
+        run: |
+          cd "$RUNNER_TEMP/kernel/common"
+          CLANG_BIN=$(ls -d "$RUNNER_TEMP/kernel/prebuilts/clang/host/linux-x86/"clang-* | head -1)
+          export PATH="$CLANG_BIN/bin:$PATH"
+          make O=out ARCH=arm64 CC=clang LLVM=1 LLVM_IAS=1 \
+               M="$GITHUB_WORKSPACE/hidhide" modules
+
+      - name: Verify artifact
+        run: |
+          file "$GITHUB_WORKSPACE/hidhide/hidhide.ko"
+          modinfo "$GITHUB_WORKSPACE/hidhide/hidhide.ko" | grep -E "vermagic|name|version"
+          sha256sum "$GITHUB_WORKSPACE/hidhide/hidhide.ko"
+
+      # 生成可直接刷入的 KSU/Magisk zip（仅 LKM 形态）
+      - name: Pack installable zip
+        run: |
+          cd "$RUNNER_TEMP/kernel/common"
+          cp out/hidhide.ko "$GITHUB_WORKSPACE/hidhide/hidhide.ko" 2>/dev/null || true
+          cd "$GITHUB_WORKSPACE/hidhide"
+          bash pack.sh
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: hidhide-lkm
+          path: |
+            hidhide/hidhide.ko
+            hidhide/dist/HIDHide-KSU.zip
+          if-no-files-found: error

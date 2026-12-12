@@ -1,15 +1,8 @@
 #!/system/bin/sh
-# KernelSU/Magisk install hook.
-# KPM package: nothing to check (kernel-version independent).
-# Legacy LKM package: either a single top-level hidhide.ko, or a ko/
-# directory with one build per kernel release (auto-selected here).
+# KernelSU/Magisk install hook (LKM only).
+# Either a single top-level hidhide.ko, or a ko/ directory with one build
+# per kernel release (auto-selected here).
 KVER=$(uname -r)
-
-if [ -f "$MODPATH/hidhide.kpm" ]; then
-    ui_print "- KPM build: kernel-version independent, no match needed"
-    # .ko files may still be present as fallback; keep them as-is
-    return 0 2>/dev/null || true
-fi
 
 if [ -d "$MODPATH/ko" ]; then
     if [ -f "$MODPATH/ko/$KVER/hidhide.ko" ]; then
@@ -23,6 +16,6 @@ if [ -d "$MODPATH/ko" ]; then
     fi
     rm -rf "$MODPATH/ko"
 else
-    [ -f "$MODPATH/hidhide.ko" ] || abort "! Neither hidhide.kpm nor hidhide.ko in package"
+    [ -f "$MODPATH/hidhide.ko" ] || abort "! hidhide.ko missing in package"
     ui_print "- Single LKM build, target kernel must be: $KVER"
 fi

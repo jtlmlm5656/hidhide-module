@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-<title>HIDHide · 外部 HID 设备伪装</title>
+<title>HIDHide · 外接键鼠伪装</title>
 <style>
   :root {
     --bg: #0e0f11;
@@ -92,12 +92,12 @@
 <body>
 
 <header>
-  <h1>HIDHide <span>外部 HID 设备 → 内置输入设备</span></h1>
+  <h1>HIDHide <span>外接键鼠 → 内置输入设备</span></h1>
   <div class="badge" id="modBadge">检测中…</div>
 </header>
 
 <div class="banner hidden" id="firstRun">
-  首次使用：默认<b>自动识别模式</b>（当前自动匹配 USB 多点触摸 HID），直接点「保存并应用」即可完成初始化，无需手动选设备。
+  首次使用：默认<b>自动识别模式</b>，自动匹配所有 <b>USB 键盘与鼠标</b>；同一拓展坞上的键盘和鼠标会同时被处理。直接点「保存并应用」即可完成初始化，无需手动选设备。
 </div>
 
 <section>
@@ -109,7 +109,7 @@
 </section>
 
 <section>
-  <h2>输入设备（点击外接设备选中）</h2>
+  <h2>输入设备（点击 USB 键鼠可填入指定 VID/PID）</h2>
   <div id="devList">读取中…</div>
   <div class="row">
     <button class="ghost" id="btnRefresh">↻ 刷新设备列表</button>
@@ -118,21 +118,27 @@
 
 <section id="cfgSec">
   <h2>伪装配置（默认自动识别，通常无需修改）</h2>
-  <label class="f">目标 VID / PID（留空 = 使用内置 HID 自动匹配策略，推荐）</label>
+  <label class="f">目标 VID / PID（留空 = 自动匹配所有 USB 键盘和鼠标，推荐）</label>
   <div style="display:flex;gap:8px">
     <input type="text" id="vid" placeholder="自动">
     <input type="text" id="pid" placeholder="自动">
   </div>
-  <label class="f">伪装驱动名（照抄目标机型内置屏驱动）</label>
-  <input type="text" id="fakeName" value="goodix_ts">
+  <label class="f">键盘伪装名（留空 = atkbd）</label>
+  <input type="text" id="kbdName" placeholder="atkbd">
+  <label class="f">鼠标伪装名（留空 = mouse）</label>
+  <input type="text" id="mseName" placeholder="mouse">
+  <label class="f">手动统一身份（可选，填了则键鼠共用；通常留空即可）</label>
+  <div style="display:flex;gap:8px">
+    <input type="text" id="fakeName" placeholder="自动">
+    <input type="text" id="fakePhys" placeholder="自动">
+  </div>
+  <div class="hint">上排两个框是名称，下排是「名称 / 物理路径」。留空时键盘与鼠标各自使用内置身份，互不冲突。</div>
   <div class="presets" id="namePresets"></div>
-  <label class="f">伪装物理路径</label>
-  <input type="text" id="fakePhys" value="i2c/1-005d">
   <div class="row">
     <button class="primary" id="btnApply" style="flex:2">保存并应用</button>
     <button class="ghost" id="btnReset">重置</button>
   </div>
-  <div class="hint">应用后请<b>重新插拔一次外接屏</b>，让它重新注册进内核，伪装才会生效。</div>
+  <div class="hint">应用后请<b>重新插拔一次键鼠或拓展坞</b>，让设备重新注册进内核，伪装才会生效。</div>
 </section>
 
 <section>
@@ -180,13 +186,12 @@ async function loadDeviceInfo() {
       execCmd("getprop ro.product.model"),
       execCmd("getprop ro.build.version.release"),
       execCmd("uname -r"),
-      execCmd("[ -f " + MODDIR + "/hidhide.kpm ] && echo HAS_KPM; [ -f " + MODDIR + "/hidhide.ko ] && echo HAS_KO; echo SCAN_END"),
+      execCmd("[ -f " + MODDIR + "/hidhide.ko ] && echo HAS_KO; echo SCAN_END"),
     ]);
     $("model").textContent   = model.stdout.trim() || "?";
     $("android").textContent = ver.stdout.trim() || "?";
     $("kernel").textContent  = kernel.stdout.trim() || "?";
-    $("koFile").textContent  = ko.stdout.includes("HAS_KPM") ? "hidhide.kpm ✓ (KPM)" :
-                               (ko.stdout.includes("HAS_KO") ? "hidhide.ko ✓ (LKM)" : "缺失！");
+    $("koFile").textContent  = ko.stdout.includes("HAS_KO") ? "hidhide.ko ✓ (LKM)" : "缺失！";
   } catch (e) {
     if (e.message === "NO_BRIDGE") showNoBridge(); else log("设备信息读取失败: " + e.message);
   }
@@ -201,7 +206,7 @@ function showNoBridge() {
 /* ---------- 模块状态 / 配置 ---------- */
 async function loadModuleState() {
   try {
-    const st = await execCmd("ksud kpm list 2>/dev/null | grep -i hidhide || { for p in /data/adb/modules/*/bin/kpatch /data/adb/ap/bin/kpatch; do [ -x $p ] && $p kpm list 2>/dev/null; done; } | grep -i hidhide || lsmod | grep '^hidhide' || echo NOT_LOADED");
+    const st = await execCmd("lsmod 2>/dev/null | grep '^hidhide' || echo NOT_LOADED");
     const loaded = !st.stdout.includes("NOT_LOADED");
     const conf = await execCmd("cat " + CONF + " 2>/dev/null || echo NO_CONF");
     const hasConf = !conf.stdout.includes("NO_CONF");
@@ -218,6 +223,8 @@ async function loadModuleState() {
         if (m[1] === "TARGET_PID") $("pid").value = /^(0|0x0+)$/i.test(m[3]) ? "" : m[3];
         if (m[1] === "FAKE_NAME")  $("fakeName").value = m[3];
         if (m[1] === "FAKE_PHYS")  $("fakePhys").value = m[3];
+        if (m[1] === "KBD_NAME")   $("kbdName").value = m[3];
+        if (m[1] === "MSE_NAME")   $("mseName").value = m[3];
       });
     }
     if (loaded) {
@@ -279,37 +286,44 @@ async function loadDevices() {
 /* ---------- 应用 / 重置 ---------- */
 async function apply() {
   let vid = $("vid").value.trim(), pid = $("pid").value.trim();
+  const kbd = $("kbdName").value.trim(), mse = $("mseName").value.trim();
   const name = $("fakeName").value.trim(), phys = $("fakePhys").value.trim();
-  /* 留空 = 自动识别模式（vid=0） */
+  /* 留空 = 自动识别模式（vid=0，匹配所有 USB 键鼠） */
   const autoMode = (vid === "" && pid === "");
   if (!autoMode) {
     if (!/^0x[0-9a-fA-F]{1,4}$/.test(vid) || !/^0x[0-9a-fA-F]{1,4}$/.test(pid)) {
       return log("✗ VID/PID 要么都留空（自动识别），要么都填 0xXXXX");
     }
   } else { vid = "0"; pid = "0"; }
-  /* name/phys 会拼进 root shell 命令，必须白名单校验，防止单引号逃逸注入 */
-  if (!/^[A-Za-z0-9_.\/-]{1,63}$/.test(name) || !/^[A-Za-z0-9_.\/-]{1,63}$/.test(phys)) {
-    return log("✗ 伪装名/物理路径只允许字母、数字和 _ . / -");
+  /* 所有身份字段会拼进 root shell 命令，必须白名单校验，防止单引号逃逸注入。
+   * name/phys 允许留空（= 自动按类型分配身份）。 */
+  const valid = v => v === "" || /^[A-Za-z0-9_.\/-]{1,63}$/.test(v);
+  if (!valid(kbd) || !valid(mse) || !valid(name) || !valid(phys)) {
+    return log("✗ 伪装名只允许字母、数字和 _ . / -，或留空自动分配");
   }
 
-  const conf = "TARGET_VID=" + vid + "\nTARGET_PID=" + pid +
-               "\nFAKE_NAME=\"" + name + "\"\nFAKE_PHYS=\"" + phys + "\"\n";
+  let conf = "TARGET_VID=" + vid + "\nTARGET_PID=" + pid + "\n";
+  if (kbd) conf += "KBD_NAME=\"" + kbd + "\"\n";
+  if (mse) conf += "MSE_NAME=\"" + mse + "\"\n";
+  if (name) conf += "FAKE_NAME=\"" + name + "\"\n";
+  if (phys) conf += "FAKE_PHYS=\"" + phys + "\"\n";
   log("写入配置…");
   try {
     let r = await execCmd("printf '%s' '" + conf.replace(/'/g, "'\\''") + "' > " + CONF);
     if (r.errno !== 0) return log("✗ 写配置失败: " + r.stderr);
 
     log("加载模块（自动选择引擎）…");
-    const kpmArgs = "vid=" + vid + " pid=" + pid + " name=" + name + " phys=" + phys;
-    r = await execCmd("sh " + MODDIR + "/load.sh '" + kpmArgs + "' 2>&1");
+    let insmodArgs = "vid=" + vid + " pid=" + pid;
+    if (name) insmodArgs += " name=" + name + (phys ? " phys=" + phys : "");
+    r = await execCmd("sh " + MODDIR + "/load.sh '" + insmodArgs + "' 2>&1");
     const out = (r.stdout || "").trim();
     if (out.includes("OK engine=") || out.includes("ALREADY")) {
       log("✓ " + out);
-      log("现在请重新插拔一次外接屏，然后点「刷新设备列表」验证。");
+      log("现在请重新插拔一次键鼠或拓展坞，然后点「刷新设备列表」验证（键盘和鼠标应都显示 I2C）。");
       if (window.ksu && ksu.toast) ksu.toast("HIDHide 配置已应用");
     } else {
       log("✗ 加载失败: " + (out || r.stderr));
-      log("提示: 原版 KernelSU/Magisk 需先安装 KPatch-Next 模块；APatch 请在管理器嵌入。");
+      log("提示: 检查 hidhide.ko 是否与本机内核（" + $("kernel").textContent + "）精确匹配。");
     }
     $("firstRun").classList.add("hidden");
     loadModuleState();
@@ -318,18 +332,19 @@ async function apply() {
 
 async function resetCfg() {
   try {
-    await execCmd("rm -f " + CONF + "; ksud kpm unload hidhide 2>/dev/null; for p in /data/adb/modules/*/bin/kpatch; do [ -x $p ] && $p kpm unload hidhide 2>/dev/null; done; rmmod hidhide 2>/dev/null; echo DONE");
+    await execCmd("rm -f " + CONF + "; rmmod hidhide 2>/dev/null; echo DONE");
     log("已删除配置并卸载模块。重启后将以内置默认参数加载。");
     loadModuleState();
   } catch (e) { log("✗ " + e.message); }
 }
 
-/* ---------- 预设 ---------- */
-["goodix_ts", "fts_ts", "sec_touchscreen", "himax_ts", "ilitek_ts"].forEach(n => {
+/* ---------- 预设（内置键鼠常见身份，点击填入对应字段） ---------- */
+[["atkbd", "kbdName"], ["gpio-keys", "kbdName"],
+ ["mouse", "mseName"], ["pointer", "mseName"]].forEach(([n, field]) => {
   const b = document.createElement("button");
   b.textContent = n; b.className = "small";
   b.onclick = () => {
-    $("fakeName").value = n;
+    $(field).value = n;
     document.querySelectorAll("#namePresets button").forEach(x => x.classList.remove("cur"));
     b.classList.add("cur");
   };
