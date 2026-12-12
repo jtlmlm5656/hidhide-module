@@ -30,6 +30,12 @@
 #include <linux/slab.h>
 #include <asm/ptrace.h>
 
+/* GKI kernels (arm64) do not define PT_REGS_PARM* in any public header.
+ * On arm64, arg0 of a function call / syscall is x0 => regs->regs[0]. */
+#ifndef PT_REGS_PARM1
+#define PT_REGS_PARM1(regs) ((regs)->regs[0])
+#endif
+
 /* ===== defaults, all overridable as insmod params =====
  * target_vid = 0 (default): AUTO mode - disguise ANY external USB device
  * that is a keyboard or a mouse, regardless of its USB identity.
