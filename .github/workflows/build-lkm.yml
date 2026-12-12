@@ -56,7 +56,9 @@ jobs:
 
   # ---------- LKM：GKI 代际矩阵 ----------
   build-lkm:
-    runs-on: ubuntu-latest
+    # 注意：固定 22.04。24.04 (ubuntu-latest) 的 AOSP 内核构建脚本缺依赖
+    # （社区 GKI 模块构建 action 也统一使用 22.04）
+    runs-on: ubuntu-22.04
     strategy:
       fail-fast: false
       matrix:
@@ -84,9 +86,11 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y repo bison flex libssl-dev bc libelf-dev zip \
-                                  python-is-python3 lz4
-          # 部分内核构建脚本直接调用 `python`（非 python3），runner 上缺这个命令
+                                  python-is-python3 lz4 dwarves cpio xz-utils
+          # 部分内核构建脚本直接调用 `python`（非 python3）
           command -v python >/dev/null 2>&1 || sudo ln -sf /usr/bin/python3 /usr/bin/python
+          # BTF (CONFIG_DEBUG_INFO_BTF=y) 需要 pahole（dwarves 包提供）
+          pahole --version | head -1
 
       - name: Sync kernel tree (AOSP manifest)
         run: |
