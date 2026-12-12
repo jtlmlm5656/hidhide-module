@@ -9,6 +9,13 @@ name: Build KPM + LKM (GKI matrix)
 #
 # 产物：Artifacts 中的 HIDHide-Universal.zip（含 KPM + 全部 LKM 矩阵），
 #       以及单独的 hidhide-kpm / hidhide-ko-<gen> 产物。
+#
+# 构建系统说明（2026-12-13 修复）：
+#   官方文档（bazel-support 表）明确：common-android13-5.10/5.15 同时支持
+#   build.sh 与 Kleaf；common-android14-6.1 / 15-6.6 / 16-6.12 分支
+#   build.sh 已被移除（"build.sh is not supported on Android 14 and above"），
+#   必须用 Kleaf (Bazel) 构建。旧流程在新分支上执行 build/build.sh 报 127，
+#   即 "No such file or directory"，因此按分支分两路构建。
 
 on:
   push:
@@ -62,14 +69,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        # kleaf: 该分支是否已移除 build.sh（Android14 及以上必须走 Kleaf/Bazel）
         include:
-          - { kver: "5.10", branch: "common-android13-5.10" }
-          - { kver: "5.15", branch: "common-android13-5.15" }
-          - { kver: "6.1",  branch: "common-android14-6.1" }
-          - { kver: "6.6",  branch: "common-android15-6.6" }
+          - { kver: "5.10", branch: "common-android13-5.10", kleaf: false }
+          - { kver: "5.15", branch: "common-android13-5.15", kleaf: false }
+          - { kver: "6.1",  branch: "common-android14-6.1",  kleaf: true }
+          - { kver: "6.6",  branch: "common-android15-6.6",  kleaf: true }
           # KMI android16-6 冻结：分支 tip 的符号 CRC 与目标设备
           # （Xiaomi 26048RP6AC, 6.12.69-android16-6-g586bfab1b9c5）一致
-          - { kver: "6.12", branch: "common-android16-6.12" }
+          - { kver: "6.12", branch: "common-android16-6.12", kleaf: true }
     steps:
       - uses: actions/checkout@v4
         with:
@@ -91,6 +99,14 @@ jobs:
           command -v python >/dev/null 2>&1 || sudo ln -sf /usr/bin/python3 /usr/bin/python
           # BTF (CONFIG_DEBUG_INFO_BTF=y) 需要 pahole（dwarves 包提供）
           pahole --version | head -1
+          # Android14+ 用 Kleaf (Bazel) 构建；runner 镜像一般自带 Bazelisk，缺则补装
+          if ! command -v bazel >/dev/null 2>&1 && ! command -v bazelisk >/dev/null 2>&1; then
+            curl -fsSL --retry 5 -o /tmp/bazelisk \
+              https://github.com/bazelbuild/bazelisk/releases/latest/download/bazelisk-linux-amd64
+            sudo install -m755 /tmp/bazelisk /usr/local/bin/bazelisk
+            sudo ln -sf /usr/local/bin/bazelisk /usr/local/bin/bazel
+          fi
+          bazel --version || bazelisk --version || true
 
       - name: Sync kernel tree (AOSP manifest)
         run: |
@@ -100,16 +116,30 @@ jobs:
                     -b "${{ matrix.branch }}" --depth=1
           repo sync -c -j"$(nproc)" --no-tags --fail-fast
 
-      # 不固定 commit：GKI 同 KMI 代内符号 CRC 冻结（android16-6 等），
-      # 分支 tip 的 CRC 与该代全部设备一致；内核 MODVERSIONS 下亦忽略 vermagic 版本前缀。
-
-      - name: Build GKI kernel
+      # ---------- 构建 GKI 内核 ----------
+      # 5.10/5.15：传统 build.sh；6.1/6.6/6.12：Kleaf。
+      # Kleaf 下 bazel 会缓存内核构建结果，下一步的外部模块直接复用。
+      - name: Build GKI kernel (build.sh, android13)
+        if: matrix.kleaf == false
         run: |
           cd "$RUNNER_TEMP/kernel"
           BUILD_CONFIG=common/build.config.gki.aarch64 build/build.sh
           ls -l common/out/Module.symvers
 
-      - name: Build hidhide.ko
+      - name: Build GKI kernel (Kleaf, android14+)
+        if: matrix.kleaf == true
+        run: |
+          cd "$RUNNER_TEMP/kernel"
+          LTO_FLAG="--lto=thin"
+          [ "${{ matrix.kver }}" = "6.12" ] && LTO_FLAG="--lto=none"
+          tools/bazel build --disk_cache="$HOME/.cache/bazel" \
+                            --config=fast $LTO_FLAG //common:kernel_aarch64_dist
+          ls -l bazel-bin/common/kernel_aarch64/Module.symvers \
+                bazel-bin/common/kernel_aarch64/Image
+
+      # ---------- 构建 hidhide.ko ----------
+      - name: Build hidhide.ko (build.sh, android13)
+        if: matrix.kleaf == false
         run: |
           cd "$RUNNER_TEMP/kernel/common"
           CLANG_BIN=$(ls -d "$RUNNER_TEMP/kernel/prebuilts/clang/host/linux-x86/"clang-* | head -1)
@@ -117,6 +147,37 @@ jobs:
           make O=out ARCH=arm64 CC=clang LLVM=1 LLVM_IAS=1 \
                M="$GITHUB_WORKSPACE/hidhide" modules
           cp out/hidhide.ko "$GITHUB_WORKSPACE/hidhide/hidhide-${{ matrix.kver }}.ko"
+
+      # Android14+：把模块源码放进内核树根，用 kleaf kernel_module 规则构建，
+      # 由 bazel 保证与刚构建好的 GKI 内核（同一 Module.symvers）一起出 .ko。
+      - name: Build hidhide.ko (Kleaf, android14+)
+        if: matrix.kleaf == true
+        run: |
+          cd "$RUNNER_TEMP/kernel"
+          rm -rf hidhide_src && cp -r "$GITHUB_WORKSPACE/hidhide" hidhide_src
+          rm -f hidhide_src/BUILD.bazel hidhide_src/.git
+          # bzlmod 树（android15/16）经 @kleaf 加载规则；legacy 树（android14）用本地路径
+          if [ -f MODULE.bazel ]; then
+            LOAD='@kleaf//build/kernel/kleaf:kernel.bzl'
+          else
+            LOAD='//build/kernel/kleaf:kernel.bzl'
+          fi
+          cat > hidhide_src/BUILD.bazel <<BZL
+          load("$LOAD", "kernel_module")
+          kernel_module(
+              name = "hidhide",
+              outs = ["hidhide.ko"],
+              kernel_build = "//common:kernel_aarch64",
+          )
+          BZL
+          cat hidhide_src/BUILD.bazel
+          LTO_FLAG="--lto=thin"
+          [ "${{ matrix.kver }}" = "6.12" ] && LTO_FLAG="--lto=none"
+          tools/bazel build --disk_cache="$HOME/.cache/bazel" \
+                            --config=fast $LTO_FLAG //hidhide_src:hidhide
+          find bazel-bin/hidhide_src -name "hidhide.ko" | head -5
+          cp "$(find bazel-bin/hidhide_src -name "hidhide.ko" | head -1)" \
+             "$GITHUB_WORKSPACE/hidhide/hidhide-${{ matrix.kver }}.ko"
 
       - name: Verify artifact
         run: |
