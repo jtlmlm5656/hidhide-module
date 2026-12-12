@@ -41,12 +41,19 @@ LKM 支持以下参数定制身份：
 - `fake_name` / `fake_phys`：手动统一覆盖，两类设备共用同一身份；
 - `kbd_name` / `kbd_phys` / `mse_name` / `mse_phys`：分别定制键盘、鼠标身份。
 
-## 实现（kprobe LKM）
+## 实现（双引擎）
 
-LKM 使用内核 kprobe 挂接 `input_register_device()`，并通过目标内核头文件访问结构字段
-与能力位测试宏（`test_bit`）。不使用硬编码字段偏移，但要求精确的内核源码、配置与
-`vermagic` 匹配（外加 `CONFIG_MODVERSIONS` 的符号 CRC 匹配）。
-仓库通过 `.github/workflows/build-lkm.yml` 用 AOSP 官方流程复刻目标设备内核来满足该要求。
+**KPM**（`kpm/hidhide_kpm.c`）通过 KernelPatch `hook_wrap1` 安装 inline hook，
+运行时经 kallsyms 解析 `input_register_device`，并按 arm64 `struct input_dev`
+头部已知偏移读取能力位。无 vermagic 与符号 CRC 绑定，在装有 KernelPatch 引擎的
+设备上通用。
+
+**LKM**（`hidhide.c`）使用内核 kprobe 挂接 `input_register_device()`，并通过目标
+内核头文件访问结构字段与能力位测试宏（`test_bit`）。它不使用硬编码字段偏移，
+依赖 GKI 同 KMI 代内的符号 CRC 冻结；内核在 MODVERSIONS 下忽略 vermagic 版本
+前缀（`kernel/module/version.c: same_magic`），因此一代 GKI 一个构建即可覆盖
+该代全部设备。仓库通过 `.github/workflows/build-lkm.yml` 的 AOSP 官方流程矩阵
+编译各代产物。
 
 ## 字符串生命周期
 

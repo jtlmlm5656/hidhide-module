@@ -113,9 +113,16 @@ echo "android: $(getprop ro.build.version.release) (sdk $(getprop ro.build.versi
 echo "kernel:  $(uname -r)"
 echo
 echo "--- module status ---"
-[ -f "$MODDIR/hidhide.ko" ] && echo "module file: hidhide.ko (LKM)"
+[ -f "$MODDIR/hidhide.kpm" ] && echo "module file: hidhide.kpm (KPM)"
+[ -f "$MODDIR/hidhide.ko" ]  && echo "module file: hidhide.ko (LKM)"
 echo "target kernel: $(uname -r)"
 echo "boot load result: $(cat "$MODDIR/logs/boot.log" 2>/dev/null || echo unknown)"
+KPMLOADED=0
+ksud kpm list 2>/dev/null | grep -qi hidhide && KPMLOADED=1
+for p in /data/adb/modules/*/bin/kpatch /data/adb/ap/bin/kpatch; do
+    [ -x "$p" ] && "$p" kpm list 2>/dev/null | grep -qi hidhide && KPMLOADED=1
+done
+[ "$KPMLOADED" = "1" ] && echo "kpm: LOADED" || echo "kpm: not loaded"
 lsmod 2>/dev/null | grep -q '^hidhide' && echo "lkm: LOADED" || echo "lkm: not loaded"
 echo
 echo "--- effective config ---"

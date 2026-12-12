@@ -1,6 +1,6 @@
 id=hidhide
 name=HID Keyboard & Mouse Hider
-version=v2.0.0
-versionCode=7
+version=v2.2.0
+versionCode=8
 author=HIDHide contributors
-description=Disguise external USB keyboards and mice as built-in input at registration (LKM, kprobe)
+description=Disguise external USB keyboards and mice as built-in input at registration (dual engine: KPM + per-GKI-generation LKM)

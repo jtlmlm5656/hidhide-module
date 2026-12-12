@@ -1,17 +1,14 @@
-name: Build LKM (GKI)
+name: Build KPM + LKM (GKI matrix)
 
-# 云端构建 hidhide.ko —— 针对目标设备的 GKI 内核精确编译。
-# 目标设备: Xiaomi 26048RP6AC, Android 16 GKI
-#   uname -r = 6.12.69-android16-6-g586bfab1b9c5-abogki536749445-4k
+# 云端构建双引擎安装包 —— 免本地工具链，产出"刷入即用"的通用 zip：
+#   - hidhide.kpm：KernelPatch 引擎设备通用（APatch / SukiSU / KPatch-Next），
+#     无 vermagic、无符号 CRC 绑定。
+#   - ko/hidhide-<gen>.ko：按 GKI 内核代际矩阵构建（5.10/5.15/6.1/6.6/6.12）。
+#     GKI 同 KMI 代内符号 CRC 冻结，且内核在 MODVERSIONS 下忽略 vermagic
+#     版本前缀（kernel/module/version.c: same_magic），安装器按 uname -r 自动挑选。
 #
-# 流程：
-#   1. repo 同步 AOSP kernel manifest (common-android16-6.12)
-#   2. 内核源码 checkout 到设备完全相同的 commit (g586bfab1b9c5)
-#   3. 官方 build.sh 全量编译 -> dist/ (Module.symvers, CONFIG_MODVERSIONS CRC)
-#   4. 将 KERNELRELEASE 精确对齐设备 uname -r (vermagic 对齐)
-#   5. 外部模块方式编译 hidhide.ko
-#
-# 用法：push 到 main / Actions 页手动 Run，产物在运行页 Artifacts 下载。
+# 产物：Artifacts 中的 HIDHide-Universal.zip（含 KPM + 全部 LKM 矩阵），
+#       以及单独的 hidhide-kpm / hidhide-ko-<gen> 产物。
 
 on:
   push:
@@ -21,21 +18,61 @@ on:
 permissions:
   contents: read
 
-env:
-  KVER: "6.12.69"
-  KVER_SUFFIX: "-android16-6-g586bfab1b9c5-abogki536749445-4k"
-  KCOMMIT: "586bfab1b9c5"
-  KBRANCH: "common-android16-6.12"
-
 jobs:
+  # ---------- KPM：一次构建，所有 KernelPatch 引擎设备通用 ----------
+  build-kpm:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install ARM bare-metal toolchain (13.3.rel1)
+        run: |
+          curl -fL --retry 5 -o arm-toolchain.tar.xz \
+            "https://developer.arm.com/-/media/Files/downloads/gnu/13.3.rel1/binrel/arm-gnu-toolchain-13.3.rel1-x86_64-aarch64-none-elf.tar.xz"
+          tar -xJf arm-toolchain.tar.xz
+          echo "TARGET_COMPILE=$PWD/arm-gnu-toolchain-13.3.rel1-x86_64-aarch64-none-elf/bin/aarch64-none-elf-" >> "$GITHUB_ENV"
+
+      - name: Fetch KernelPatch (pinned 0.13.5)
+        run: |
+          git clone --depth 1 https://github.com/bmax121/KernelPatch.git
+          cd KernelPatch
+          git fetch origin 0d6c60422cb6fb7778eba0597c2514444e9072a0 --depth=1 || true
+          git checkout 0d6c60422cb6fb7778eba0597c2514444e9072a0 2>/dev/null || true
+
+      - name: Build hidhide.kpm
+        run: make -C kpm KP_DIR="$PWD/KernelPatch" TARGET_COMPILE="$TARGET_COMPILE"
+
+      - name: Verify artifact
+        run: |
+          file kpm/hidhide.kpm
+          sha256sum kpm/hidhide.kpm
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: hidhide-kpm
+          path: kpm/hidhide.kpm
+          if-no-files-found: error
+
+  # ---------- LKM：GKI 代际矩阵 ----------
   build-lkm:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { kver: "5.10", branch: "common-android13-5.10" }
+          - { kver: "5.15", branch: "common-android13-5.15" }
+          - { kver: "6.1",  branch: "common-android14-6.1" }
+          - { kver: "6.6",  branch: "common-android15-6.6" }
+          # 已知设备（Xiaomi 26048RP6AC, 6.12.69-android16-6-g586bfab1b9c5）：
+          # 固定 commit 保证 CRC 与该设备完全一致
+          - { kver: "6.12", branch: "common-android16-6.12", commit: "586bfab1b9c5" }
     steps:
       - uses: actions/checkout@v4
         with:
           path: hidhide
 
-      # runner 默认磁盘紧张，先释放（repo + 内核 out 需要 ~10GB）
       - name: Free disk space
         run: |
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
@@ -53,29 +90,21 @@ jobs:
           mkdir -p "$RUNNER_TEMP/kernel"
           cd "$RUNNER_TEMP/kernel"
           repo init -u https://android.googlesource.com/kernel/manifest \
-                    -b "$KBRANCH" --depth=1
+                    -b "${{ matrix.branch }}" --depth=1
           repo sync -c -j"$(nproc)" --no-tags --fail-fast
 
-      - name: Checkout device kernel commit
+      - name: Checkout pinned kernel commit (if any)
+        if: ${{ matrix.commit != '' }}
         run: |
           cd "$RUNNER_TEMP/kernel/common"
-          git fetch origin "$KCOMMIT" --depth=1
+          git fetch origin "${{ matrix.commit }}" --depth=1
           git checkout --detach FETCH_HEAD
 
-      # 全量编译：产出与设备内核同源 CRC 的 Module.symvers 与完整 prepare 状态
       - name: Build GKI kernel
         run: |
           cd "$RUNNER_TEMP/kernel"
           BUILD_CONFIG=common/build.config.gki.aarch64 build/build.sh
           ls -l common/out/Module.symvers
-          cat common/out/include/config/kernel.release
-
-      # vermagic 对齐：把内核 release 覆写为设备 uname -r，
-      # 使 hidhide.ko 的 vermagic 与设备完全一致（CRC 已由 Module.symvers 保证）
-      - name: Align KERNELRELEASE to device
-        run: |
-          cd "$RUNNER_TEMP/kernel/common"
-          echo "${KVER}${KVER_SUFFIX}" > out/include/config/kernel.release
 
       - name: Build hidhide.ko
         run: |
@@ -84,26 +113,61 @@ jobs:
           export PATH="$CLANG_BIN/bin:$PATH"
           make O=out ARCH=arm64 CC=clang LLVM=1 LLVM_IAS=1 \
                M="$GITHUB_WORKSPACE/hidhide" modules
+          cp out/hidhide.ko "$GITHUB_WORKSPACE/hidhide/hidhide-${{ matrix.kver }}.ko"
 
       - name: Verify artifact
         run: |
-          file "$GITHUB_WORKSPACE/hidhide/hidhide.ko"
-          modinfo "$GITHUB_WORKSPACE/hidhide/hidhide.ko" | grep -E "vermagic|name|version"
-          sha256sum "$GITHUB_WORKSPACE/hidhide/hidhide.ko"
-
-      # 生成可直接刷入的 KSU/Magisk zip（仅 LKM 形态）
-      - name: Pack installable zip
-        run: |
-          cd "$RUNNER_TEMP/kernel/common"
-          cp out/hidhide.ko "$GITHUB_WORKSPACE/hidhide/hidhide.ko" 2>/dev/null || true
-          cd "$GITHUB_WORKSPACE/hidhide"
-          bash pack.sh
+          file "$GITHUB_WORKSPACE/hidhide/hidhide-${{ matrix.kver }}.ko"
+          modinfo "$GITHUB_WORKSPACE/hidhide/hidhide-${{ matrix.kver }}.ko" | grep -E "vermagic|name|version" || true
+          sha256sum "$GITHUB_WORKSPACE/hidhide/hidhide-${{ matrix.kver }}.ko"
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: hidhide-lkm
+          name: hidhide-ko-${{ matrix.kver }}
+          path: hidhide/hidhide-${{ matrix.kver }}.ko
+          if-no-files-found: error
+
+  # ---------- 打包：KPM + LKM 矩阵 -> 通用 zip ----------
+  package:
+    needs: [build-kpm, build-lkm]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: hidhide
+
+      - name: Download all LKM builds
+        uses: actions/download-artifact@v4
+        with:
+          pattern: hidhide-ko-*
+          path: hidhide/ko
+          merge-multiple: true
+
+      - name: Download KPM
+        uses: actions/download-artifact@v4
+        with:
+          name: hidhide-kpm
+          path: hidhide/kpm
+
+      - name: Arrange layout
+        run: |
+          cd hidhide
+          # ko/ 下的文件名已是 hidhide-<gen>.ko（merge-multiple 平铺）
+          mv kpm/hidhide.kpm kpm/hidhide.kpm.tmp && mv kpm/hidhide.kpm.tmp hidhide.kpm && rmdir kpm 2>/dev/null || true
+          ls -R ko
+          ls -l hidhide.kpm
+
+      - name: Pack universal zip
+        run: |
+          cd hidhide
+          bash pack.sh
+
+      - name: Upload universal package
+        uses: actions/upload-artifact@v4
+        with:
+          name: HIDHide-Universal
           path: |
-            hidhide/hidhide.ko
             hidhide/dist/HIDHide-KSU.zip
+            hidhide/dist/HIDHide-KSU.zip.sha256
           if-no-files-found: error

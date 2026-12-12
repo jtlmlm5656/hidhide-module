@@ -186,12 +186,13 @@ async function loadDeviceInfo() {
       execCmd("getprop ro.product.model"),
       execCmd("getprop ro.build.version.release"),
       execCmd("uname -r"),
-      execCmd("[ -f " + MODDIR + "/hidhide.ko ] && echo HAS_KO; echo SCAN_END"),
+      execCmd("[ -f " + MODDIR + "/hidhide.kpm ] && echo HAS_KPM; [ -f " + MODDIR + "/hidhide.ko ] && echo HAS_KO; echo SCAN_END"),
     ]);
     $("model").textContent   = model.stdout.trim() || "?";
     $("android").textContent = ver.stdout.trim() || "?";
     $("kernel").textContent  = kernel.stdout.trim() || "?";
-    $("koFile").textContent  = ko.stdout.includes("HAS_KO") ? "hidhide.ko ✓ (LKM)" : "缺失！";
+    $("koFile").textContent  = ko.stdout.includes("HAS_KPM") ? "hidhide.kpm ✓ (KPM)" :
+                               (ko.stdout.includes("HAS_KO") ? "hidhide.ko ✓ (LKM)" : "缺失！");
   } catch (e) {
     if (e.message === "NO_BRIDGE") showNoBridge(); else log("设备信息读取失败: " + e.message);
   }
@@ -206,7 +207,7 @@ function showNoBridge() {
 /* ---------- 模块状态 / 配置 ---------- */
 async function loadModuleState() {
   try {
-    const st = await execCmd("lsmod 2>/dev/null | grep '^hidhide' || echo NOT_LOADED");
+    const st = await execCmd("{ ksud kpm list 2>/dev/null || true; for p in /data/adb/modules/*/bin/kpatch /data/adb/ap/bin/kpatch; do [ -x $p ] && $p kpm list 2>/dev/null; done; } | grep -i hidhide; lsmod 2>/dev/null | grep '^hidhide' || echo NOT_LOADED");
     const loaded = !st.stdout.includes("NOT_LOADED");
     const conf = await execCmd("cat " + CONF + " 2>/dev/null || echo NO_CONF");
     const hasConf = !conf.stdout.includes("NO_CONF");
@@ -332,7 +333,7 @@ async function apply() {
 
 async function resetCfg() {
   try {
-    await execCmd("rm -f " + CONF + "; rmmod hidhide 2>/dev/null; echo DONE");
+    await execCmd("rm -f " + CONF + "; ksud kpm unload hidhide 2>/dev/null; for p in /data/adb/modules/*/bin/kpatch /data/adb/ap/bin/kpatch; do [ -x $p ] && $p kpm unload hidhide 2>/dev/null; done; rmmod hidhide 2>/dev/null; echo DONE");
     log("已删除配置并卸载模块。重启后将以内置默认参数加载。");
     loadModuleState();
   } catch (e) { log("✗ " + e.message); }

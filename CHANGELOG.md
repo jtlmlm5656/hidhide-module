@@ -1,5 +1,20 @@
 # Changelog
 
+## 2.2.0
+
+- 恢复 KPM 实现（键鼠匹配版），与 LKM 组成**双引擎**安装包，重新实现"刷入即用"：
+  - KPM（`hidhide.kpm`）：在装有 KernelPatch 引擎（APatch / SukiSU / KPatch-Next）
+    的设备上无内核版本限制，任意设备通用。
+  - LKM（`ko/hidhide-<gen>.ko`）：GKI 代际矩阵构建（5.10 / 5.15 / 6.1 / 6.6 / 6.12）。
+    依据 `kernel/module/version.c` 的 `same_magic`：MODVERSIONS 下内核忽略
+    vermagic 版本前缀，只比对 flags；同 KMI 代内符号 CRC 冻结，故一代一个 .ko
+    即可覆盖该代全部 GKI 设备。
+- 安装器（`customize.sh`）自动选引擎：有 KernelPatch 引擎用 KPM，否则按
+  `uname -r` 挑选对应代际的 `.ko`；CRC 不匹配时 insmod 安全报错。
+- 加载器（`load.sh`）运行时同样 KPM 优先、LKM 兜底。
+- 合并 KPM 与 LKM 构建为统一 workflow `build-lkm.yml`（KPM + GKI 矩阵 + 打包），
+  产出 `HIDHide-Universal.zip`。
+
 ## 2.1.0
 
 - 移除 KPM 实现，只保留 kprobe LKM（钩子目标与键鼠匹配逻辑完全不变）。

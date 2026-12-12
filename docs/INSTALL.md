@@ -7,21 +7,28 @@
 - 已解锁且能够恢复的 Android 测试设备；
 - 可用的 boot 镜像备份或官方恢复包；
 - KernelSU、Magisk 或 APatch 等 root 环境；
-- 与当前内核精确匹配的 `hidhide.ko`（推荐直接用 GitHub Actions 云端构建的产物）。
+- 双引擎通用安装包（推荐直接用 GitHub Actions 云端构建的 `HIDHide-Universal.zip`）。
 
 内核模块错误可能导致重启、启动失败或数据丢失。不要先在唯一的日用设备上测试。
 
 ## 安装
 
-1. 在 GitHub Actions 运行页下载 `hidhide-lkm` 构件（内含 `hidhide.ko` 与 `HIDHide-KSU.zip`），
-   或在 Release 页下载模块 ZIP 与对应的 SHA-256 文件。
+1. 在 GitHub Actions 运行页下载 `HIDHide-Universal` 构件（内含 `hidhide.kpm`、
+   GKI 矩阵 `ko/` 与 `HIDHide-KSU.zip`），或在 Release 页下载模块 ZIP 与对应的
+   SHA-256 文件。
 2. 在本地验证校验值。
 3. 通过 root 管理器安装 ZIP。
 4. 重启设备。
 5. 从模块管理器打开 HIDHide WebUI。
 
-`.ko` 必须与设备 `uname -r` 精确匹配（vermagic + 符号 CRC）。若安装时提示内核不匹配，
-请把设备的 `uname -r` 与内核 commit 填入 `build-lkm.yml` 顶部变量后重新构建。
+安装时引擎自动选择：
+
+- 设备装有 KernelPatch 引擎（APatch / SukiSU / KPatch-Next）→ 使用 `hidhide.kpm`，
+  不受内核版本限制；
+- 否则按 `uname -r` 的 GKI 代际挑选 `ko/hidhide-<gen>.ko`（5.10 / 5.15 / 6.1 /
+  6.6 / 6.12）。同代 GKI 设备的符号 CRC 冻结且内核忽略 vermagic 版本前缀，
+  一代一个构建即可通用；若 CRC 仍不匹配，`insmod` 会安全报错，此时需按设备
+  内核源码单独编译 `.ko`。
 
 ## 配置
 
