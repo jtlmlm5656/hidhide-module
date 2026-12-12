@@ -156,12 +156,10 @@ jobs:
           cd "$RUNNER_TEMP/kernel"
           rm -rf hidhide_src && cp -r "$GITHUB_WORKSPACE/hidhide" hidhide_src
           rm -f hidhide_src/BUILD.bazel hidhide_src/.git
-          # bzlmod 树（android15/16）经 @kleaf 加载规则；legacy 树（android14）用本地路径
-          if [ -f MODULE.bazel ]; then
-            LOAD='@kleaf//build/kernel/kleaf:kernel.bzl'
-          else
-            LOAD='//build/kernel/kleaf:kernel.bzl'
-          fi
+          # 统一用仓库内路径加载 —— 与 common/BUILD.bazel 自身的 load 写法一致
+          # （android14-6.1/15-6.6/16-6.12 三个分支均为 //build/kernel/kleaf，
+          #   @kleaf 前缀在这些树上不可解析，会导致 bazel 分析秒败）
+          LOAD='//build/kernel/kleaf:kernel.bzl'
           cat > hidhide_src/BUILD.bazel <<BZL
           load("$LOAD", "kernel_module")
           kernel_module(
