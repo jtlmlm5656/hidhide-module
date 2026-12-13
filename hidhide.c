@@ -100,7 +100,10 @@ static int __kprobes hidhide_pre(struct kprobe *p, struct pt_regs *regs)
 	if (!dev)
 		return 0;
 
-	if (dev->id.bustype != BUS_USB)
+	/* External HID can arrive over USB (0003) or Bluetooth uhid (0005).
+	 * Built-in buses (I2C/SPI/platform) never reach here with keyboard/
+	 * mouse capability bits in practice, but whitelist only these two. */
+	if (dev->id.bustype != BUS_USB && dev->id.bustype != BUS_BLUETOOTH)
 		return 0;
 
 	ov = dev->id.vendor;
